@@ -93,6 +93,16 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
   return [...walk.lines, ...walk.curves]
 }
 
+/** Where a group branch resumes from: its last measured child, or — for a
+ *  thinking branch whose last child never measured — the header itself. */
+function branchOrigin(walk: Walk, branch: Branch): RailMeasure | null {
+  if (branch.lastChildKey) {
+    const childPos = walk.get(branch.lastChildKey)
+    return childPos ?? (branch.isThinking ? walk.get(branch.headerKey) : null)
+  }
+  return walk.get(branch.headerKey)
+}
+
 /** Connect a main-line row, first closing an open group branch if one is open. */
 function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
   if (walk.openBranch?.lastChildKey) {
@@ -100,8 +110,7 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
     // from the header — it elbows back from the last child that was drawn.
     // A thinking branch whose last child went unmeasured falls back to its
     // header, so the spine never jumps across the section without bending in.
-    const childPos = walk.get(walk.openBranch.lastChildKey)
-      ?? (walk.openBranch.isThinking ? walk.get(walk.openBranch.headerKey) : null)
+    const childPos = branchOrigin(walk, walk.openBranch)
     if (childPos) walk.curves.push(elbowPath(childPos, pos))
     walk.openBranch = null
     walk.lastMainKey = row.key
@@ -137,9 +146,7 @@ function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
   if (!branch || row.parentKey !== branch.headerKey) return
   // A thinking branch whose last child went unmeasured links from its header
   // instead of stranding this paragraph mid-chain.
-  const from = branch.lastChildKey
-    ? walk.get(branch.lastChildKey) ?? (branch.isThinking ? walk.get(branch.headerKey) : null)
-    : walk.get(branch.headerKey)
+  const from = branchOrigin(walk, branch)
   if (from) {
     if (branch.lastChildKey) walk.lines.push(verticalPath(from, pos))
     else walk.curves.push(elbowPath(from, pos))
