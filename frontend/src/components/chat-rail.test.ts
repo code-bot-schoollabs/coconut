@@ -61,6 +61,38 @@ describe('buildRailRows', () => {
     expect(paras.map((row) => (row.kind === 'thinking-para' ? row.isLive : null))).toEqual([false, false])
   })
 
+  it.each([
+    { state: 'live-streaming', thinkingDone: false },
+    { state: 'settled', thinkingDone: true },
+  ])('connects every paragraph and the return to the statement in a $state thinking block', ({ thinkingDone }) => {
+    const timeline = buildTimeline(
+      [
+        assistant('a1', 1, '', {
+          thinking: 'para one\n\npara two',
+          thinkingDone,
+          thinkingMs: thinkingDone ? 1200 : undefined,
+        }),
+        assistant('a2', 2, 'answer'),
+      ],
+      [],
+    )
+
+    const rows = buildRailRows(timeline, new Set())
+    const paths = buildRailPaths(rows, {
+      'a1-think': { x: 10, top: 20, bottom: 30 },
+      'a1-think-p0': { x: 30, top: 40, bottom: 50 },
+      'a1-think-p1': { x: 30, top: 60, bottom: 70 },
+      a2: { x: 10, top: 90, bottom: 100 },
+    })
+
+    expect(rows.filter((row) => row.kind === 'thinking-para')).toHaveLength(2)
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 30 50 L 30 60' },
+      { kind: 'curve', d: 'M 10 30 L 10 31 Q 10 35 14 35 H 26 Q 30 35 30 39 L 30 40' },
+      { kind: 'curve', d: 'M 30 70 L 30 71 Q 30 80 21 80 H 19 Q 10 80 10 89 L 10 90' },
+    ])
+  })
+
   it('collapses older thinking groups by default, keeping only the newest open', () => {
     const timeline = buildTimeline(
       [
