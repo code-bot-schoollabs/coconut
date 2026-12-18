@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
@@ -542,9 +543,15 @@ func (e *Engine) restoreContentFromArgs(args map[string]any) {
 
 func (e *Engine) stopSidecarLocked() {
 	if e.pi != nil {
+		// Closing stdin asks pi to exit normally. Its RPC message_end listeners
+		// run before the transcript append, so killing the process immediately
+		// can lose the final assistant message even after the UI received it.
+		// Give the sidecar a short grace period to flush and exit on its own.
 		_ = e.pi.Close()
-	}
-	if e.piProc != nil {
+		if !e.pi.WaitForExit(2*time.Second) && e.piProc != nil {
+			_ = e.piProc.Kill()
+		}
+	} else if e.piProc != nil {
 		_ = e.piProc.Kill()
 	}
 	e.pi = nil

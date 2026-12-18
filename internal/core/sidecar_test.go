@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jschool/coconut/internal/piadapter"
 	"github.com/jschool/coconut/internal/protocol"
 )
 
@@ -44,6 +46,37 @@ func TestRebuildToolCallsRestoresOutput(t *testing.T) {
 	}
 	if call.Command != "ls -la" {
 		t.Errorf("restored Command = %q, want %q", call.Command, "ls -la")
+	}
+}
+
+// TestStopSidecarAllowsFinalFlush verifies that closing a sidecar does not
+// kill it before its final transcript write. pi emits message_end to RPC
+// listeners before persisting that message, so an immediate Kill can lose the
+// last assistant text even though the live UI received it.
+func TestStopSidecarAllowsFinalFlush(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "final-flush")
+	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
+		Binary: "/bin/sh",
+		Args:   []string{"-c", "cat >/dev/null; printf graceful > \"$1\"", "sh", marker},
+	}, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = cmd.Process.Kill()
+	})
+
+	e := &Engine{pi: client, piProc: cmd.Process, piUp: true}
+	e.stopSidecarLocked()
+
+	select {
+	case <-client.Exited():
+	case <-time.After(3 * time.Second):
+		t.Fatal("sidecar did not exit")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("sidecar was killed before its final flush: %v", err)
 	}
 }
 

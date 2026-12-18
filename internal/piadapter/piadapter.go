@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Event is a single non-response JSONL record from pi (agent events,
@@ -53,9 +54,10 @@ type Client struct {
 
 	nextID atomic.Uint64
 
-	events  chan Event
-	exited  chan struct{}
-	exitErr error
+	events      chan Event
+	exited      chan struct{}
+	exitErr     error
+	processDone chan struct{} // closed by cmd.Wait for process-backed clients
 
 	readDone chan struct{}
 }
@@ -270,6 +272,24 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// WaitForExit waits for a process-backed sidecar to finish, or for a pipe-backed
+// test client to close its output stream. It returns false when the timeout
+// expires, allowing the caller to decide whether a forced kill is necessary.
+func (c *Client) WaitForExit(timeout time.Duration) bool {
+	done := c.processDone
+	if done == nil {
+		done = c.exited
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 func strQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
@@ -310,12 +330,14 @@ func StartProcess(cfg ProcessConfig, extraEnv []string) (*Client, *exec.Cmd, err
 	}
 
 	c := NewWithPipes(stdin, stdout)
+	c.processDone = make(chan struct{})
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
 			c.exitErr = err
 		}
-		// readLoop closing exited is the authoritative signal.
+		close(c.processDone)
+		// readLoop closing exited is the authoritative signal for readers.
 	}()
 	return c, cmd, nil
 }
