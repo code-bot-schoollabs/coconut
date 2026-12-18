@@ -9,7 +9,11 @@ import { initialState } from './store-state'
 
 function makeCtx(state = { ...initialState }): CompactionCtx {
   return {
-    state,
+    // Expose `state` through a getter so reads after `set` observe the patched
+    // state instead of the object captured at creation time.
+    get state() {
+      return state
+    },
     set: (patch) => {
       state = { ...state, ...patch }
     },
