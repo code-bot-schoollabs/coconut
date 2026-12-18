@@ -98,8 +98,8 @@ type server struct {
 	// thinkingLevel is the live thinking level, applied via set_thinking_level
 	// (mirrored in get_state and the thinking_level_changed wire event).
 	thinkingLevel string
-	cmdCh chan Command
-	done  chan struct{} // closed when stdin reaches EOF
+	cmdCh         chan Command
+	done          chan struct{} // closed when stdin reaches EOF
 
 	// engineDone reports the scenario engine has finished (or was never
 	// started), so abort handling doesn't wait for it to re-park.
@@ -142,6 +142,65 @@ func main() {
 
 	go s.readLoop()
 	s.run()
+	// Stdin reached EOF: a clean shutdown. With message persistence enabled,
+	// flush the message history to disk now — mirroring pi's final transcript
+	// append, which a forced kill (no stdin grace period) would cut off.
+	s.persistHistoryOnShutdown()
+}
+
+// persistMessagesEnabled reports whether the opt-in message-history
+// persistence seam is active (used by engine-level session-restore tests).
+// It only has an effect when a real transcript dir is configured.
+func persistMessagesEnabled() bool {
+	return os.Getenv("COCONUT_FAKEPI_PERSIST_MESSAGES") == "1" && os.Getenv("COCONUT_FAKEPI_TRANSCRIPT_DIR") != ""
+}
+
+// historyPathFor maps a session transcript path to its message-history file.
+func historyPathFor(sessionFile string) string { return sessionFile + ".history.json" }
+
+// persistHistoryOnShutdown writes the in-memory message history next to the
+// current session transcript, so a later fakepi boot (or switch_session) can
+// serve it via get_messages — the stand-in for pi's on-disk transcript.
+func (s *server) persistHistoryOnShutdown() {
+	if !persistMessagesEnabled() {
+		return
+	}
+	sessionFile, _ := s.sessionFile.Load().(string)
+	if sessionFile == "" {
+		return
+	}
+	data, err := json.Marshal(s.st.snapshotMessages())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fakepi: persist history: %v\n", err)
+		return
+	}
+	path := historyPathFor(sessionFile)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "fakepi: persist history: %v\n", err)
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		fmt.Fprintf(os.Stderr, "fakepi: persist history: %v\n", err)
+	}
+}
+
+// loadHistory reloads a previously persisted message history into session
+// state. Called when an existing transcript is reused or switched to.
+func (s *server) loadHistory(sessionFile string) {
+	if !persistMessagesEnabled() {
+		return
+	}
+	data, err := os.ReadFile(historyPathFor(sessionFile))
+	if err != nil {
+		return
+	}
+	var msgs []map[string]any
+	if err := json.Unmarshal(data, &msgs); err != nil {
+		fmt.Fprintf(os.Stderr, "fakepi: load history: %v\n", err)
+		return
+	}
+	s.st.replaceMessages(msgs)
 }
 
 // readLoop scans stdin and forwards parsed commands. Per rpc.md framing
@@ -432,6 +491,7 @@ func (s *server) initSessionFile() {
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 			s.transcriptFile = f
 		}
+		s.loadHistory(path)
 		return
 	}
 
@@ -507,6 +567,7 @@ func (s *server) openTranscriptFile(path string) {
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.transcriptFile = f
 	}
+	s.loadHistory(path)
 }
 
 // thinkingLevelForState reports the stored level, falling back to the

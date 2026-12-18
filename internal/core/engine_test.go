@@ -563,6 +563,104 @@ func TestSessionRestoresToolCalls(t *testing.T) {
 	}
 }
 
+// TestSessionRestoreKeepsFinalAssistantText is the engine-level regression
+// test for issue #57: the last text statement of a session must be present
+// in the restored session, and must survive repeated restore cycles.
+//
+// fakepi runs with COCONUT_FAKEPI_PERSIST_MESSAGES=1, an opt-in seam that
+// persists its message history to disk when it exits cleanly on stdin EOF
+// (the stand-in for pi's final transcript append). The pre-fix shutdown
+// closed stdin and killed the process immediately, so the history flush was
+// cut off and the restored session lost the final assistant text; the
+// graceful stop (close stdin + bounded wait) lets the flush complete.
+func TestSessionRestoreKeepsFinalAssistantText(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	fakepi := buildFakepi(t)
+	workspace := t.TempDir()
+	configDir := t.TempDir()
+
+	t.Setenv("COCONUT_PI_BINARY", fakepi)
+	t.Setenv("COCONUT_PI_SCENARIO", "")
+	t.Setenv("COCONUT_FAKEPI_PERSIST_MESSAGES", "1")
+
+	const prompt = "Give me the final answer"
+
+	newEngine := func(c *envelopeCollector) *Engine {
+		engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: c.emit})
+		if err != nil {
+			t.Fatalf("NewEngine: %v", err)
+		}
+		go engine.Run(context.Background())
+		return engine
+	}
+	snapshot := func(engine *Engine) protocol.Snapshot {
+		var snap protocol.Snapshot
+		if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		return snap
+	}
+
+	// Phase 1: run one turn; the final assistant text is live in the UI.
+	c1 := &envelopeCollector{}
+	engine1 := newEngine(c1)
+	resp := sendCommand(t, engine1, protocol.CmdWorkspaceSet, map[string]any{"path": workspace})
+	if !resp.OK {
+		t.Fatalf("workspace.set: %+v", resp.Error)
+	}
+	if _, ok := c1.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+		t.Fatal("session.restored never emitted (phase 1)")
+	}
+	resp = sendCommand(t, engine1, protocol.CmdAgentStart, map[string]any{"prompt": prompt})
+	if !resp.OK {
+		t.Fatalf("agent.start: %+v", resp.Error)
+	}
+	if _, ok := c1.waitFor(t, 10*time.Second, "agent.completed", isEvent(protocol.EvAgentCompleted)); !ok {
+		t.Fatal("agent.completed never emitted (phase 1)")
+	}
+	snap1 := snapshot(engine1)
+	n1 := len(snap1.State.Agent.Messages)
+	if n1 < 2 {
+		t.Fatalf("phase 1: expected user + assistant messages: %+v", snap1.State.Agent.Messages)
+	}
+	last := snap1.State.Agent.Messages[n1-1]
+	if last.Role != "assistant" || last.Text == "" {
+		t.Fatalf("phase 1: final assistant text missing: %+v", snap1.State.Agent.Messages)
+	}
+	finalText := last.Text
+	engine1.Shutdown()
+
+	// Phases 2 and 3: restore the session twice. The final assistant text
+	// must be present after every restore, not just the first.
+	for phase := 2; phase <= 3; phase++ {
+		c := &envelopeCollector{}
+		engine := newEngine(c)
+		resp := sendCommand(t, engine, protocol.CmdSessionRestore, map[string]any{})
+		if !resp.OK {
+			t.Fatalf("phase %d: session.restore: %+v", phase, resp.Error)
+		}
+		if _, ok := c.waitFor(t, 10*time.Second, "session.restored", isEvent(protocol.EvSessionRestored)); !ok {
+			t.Fatalf("phase %d: session.restored never emitted", phase)
+		}
+		snap := snapshot(engine)
+		msgs := snap.State.Agent.Messages
+		if n := len(msgs); n < 2 {
+			t.Fatalf("phase %d: restored messages incomplete: %+v", phase, msgs)
+		}
+		restoredLast := msgs[len(msgs)-1]
+		if restoredLast.Role != "assistant" || restoredLast.Text != finalText {
+			t.Fatalf("phase %d: final assistant text not restored: got %+v, want text %q", phase, restoredLast, finalText)
+		}
+		if msgs[0].Role != "user" || msgs[0].Text != prompt {
+			t.Fatalf("phase %d: restored user message wrong: %+v", phase, msgs[0])
+		}
+		engine.Shutdown()
+	}
+}
+
 // TestBootSpecTwoEngines is the Phase 2 core guarantee: a window booted for
 // a specific agent (BootSpec via session.restore) runs independently of
 // another engine on the same workspace, each with its own seq space and

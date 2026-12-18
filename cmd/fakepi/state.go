@@ -149,3 +149,12 @@ func (st *state) clear() {
 	st.partial = nil
 	st.sessionName = "" // a fresh session has no name yet
 }
+
+// replaceMessages swaps the whole history (used when reloading a persisted
+// session from disk on boot or switch_session).
+func (st *state) replaceMessages(msgs []map[string]any) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.messages = msgs
+	st.partial = nil
+}
