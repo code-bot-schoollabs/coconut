@@ -14,7 +14,7 @@
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-solid-svg-icons": "^7.3.1",
     "@fortawesome/react-fontawesome": "^3.5.0",
-    "@wailsio/runtime": "3.0.0-beta.19",
+    "@wailsio/runtime": "3.1.0",
     "prism-react-renderer": "^2.4.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -38,5 +38,8 @@
     "vite": "^6.0.0",
     "vitest": "^2.1.8",
     "@vitest/coverage-v8": "^2.1.8"
+  },
+  "overrides": {
+    "tinypool": "2.1.2"
   }
 }
