@@ -54,6 +54,9 @@ func TestRebuildToolCallsRestoresOutput(t *testing.T) {
 // listeners before persisting that message, so an immediate Kill can lose the
 // last assistant text even though the live UI received it.
 func TestStopSidecarAllowsFinalFlush(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh not available (non-Linux)")
+	}
 	marker := filepath.Join(t.TempDir(), "final-flush")
 	client, cmd, err := piadapter.StartProcess(piadapter.ProcessConfig{
 		Binary: "/bin/sh",

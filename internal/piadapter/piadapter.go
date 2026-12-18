@@ -275,6 +275,12 @@ func (c *Client) Close() error {
 // WaitForExit waits for a process-backed sidecar to finish, or for a pipe-backed
 // test client to close its output stream. It returns false when the timeout
 // expires, allowing the caller to decide whether a forced kill is necessary.
+//
+// It waits on processDone (closed by cmd.Wait), not exited (closed by
+// readLoop): per os/exec, Wait may close the stdout pipe before the read
+// loop drains it, so "process exited" does not strictly mean "readers
+// drained". For the graceful-stop use case the important flush is pi's own
+// transcript write, which completes before the process exits.
 func (c *Client) WaitForExit(timeout time.Duration) bool {
 	done := c.processDone
 	if done == nil {

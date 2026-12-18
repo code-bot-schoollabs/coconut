@@ -93,7 +93,7 @@ func (e *Engine) startSidecarLocked(agentSlug, switchTo string, fresh bool, done
 	go func() {
 		<-client.Exited()
 		select {
-		case e.inbox <- piGoneInput{err: client.ExitErr()}:
+		case e.inbox <- piGoneInput{client: client, err: client.ExitErr()}:
 		case <-e.done:
 		}
 	}()
@@ -542,25 +542,44 @@ func (e *Engine) restoreContentFromArgs(args map[string]any) {
 }
 
 func (e *Engine) stopSidecarLocked() {
-	if e.pi != nil {
+	client := e.pi
+	proc := e.piProc
+	// Mark the sidecar as intentionally stopping BEFORE any wait: clear the
+	// engine's references first so the exit watcher's queued piGoneInput is
+	// ignored by onSidecarGone (which only restarts when the exited client is
+	// still the engine's current one). This keeps the invariant that
+	// onSidecarGone cannot restart during an intentional stop, even when the
+	// caller follows the stop with its own startSidecarLocked.
+	e.pi = nil
+	e.piProc = nil
+	e.piUp = false
+	if client != nil {
 		// Closing stdin asks pi to exit normally. Its RPC message_end listeners
 		// run before the transcript append, so killing the process immediately
 		// can lose the final assistant message even after the UI received it.
 		// Give the sidecar a short grace period to flush and exit on its own.
-		_ = e.pi.Close()
-		if !e.pi.WaitForExit(2*time.Second) && e.piProc != nil {
-			_ = e.piProc.Kill()
+		// The bounded wait stalls the actor loop (agent switch, settings save,
+		// workspace change, shutdown) for at most ~2s; that is acceptable
+		// because it guarantees the final flush, and the forced kill below
+		// bounds the stall.
+		_ = client.Close()
+		if !client.WaitForExit(2*time.Second) && proc != nil {
+			_ = proc.Kill()
 		}
-	} else if e.piProc != nil {
-		_ = e.piProc.Kill()
+	} else if proc != nil {
+		_ = proc.Kill()
 	}
-	e.pi = nil
-	e.piProc = nil
-	e.piUp = false
 }
 
 // onSidecarGone handles unexpected sidecar exit (docs/plans/PLAN.md §11.3).
-func (e *Engine) onSidecarGone(err error) {
+// Exits from a client that is no longer the engine's current sidecar are
+// ignored: stopSidecarLocked clears e.pi before waiting, and a newer
+// startSidecarLocked installs a different client, so an intentionally
+// stopped or already-replaced sidecar can never trigger a restart here.
+func (e *Engine) onSidecarGone(client *piadapter.Client, err error) {
+	if client != e.pi {
+		return
+	}
 	wasUp := e.piUp
 	e.pi = nil
 	e.piProc = nil
