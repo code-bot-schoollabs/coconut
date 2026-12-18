@@ -150,19 +150,16 @@ describe('Chat rail DOM measurement', () => {
 
     // Simulate the walk-level unmeasured state at the DOM boundary. This is an
     // injected measurement condition, not a claim that the app removes attrs.
-    // Offset the following main row so the old straight diagonal is distinct
-    // from the branch-closing elbow.
-    geometry.a2 = { ...geometry.a2, x: 30 }
+    // Every row keeps its real lane (main x=10, child x=30): with the paragraph
+    // markers missing, the spine must break across the thinking section rather
+    // than draw a straight main-lane line from the label to the next statement.
     markers.forEach((marker) => marker?.removeAttribute('data-rail-key'))
     await act(async () => {
       store.set({ expandedGroups: new Set() })
     })
-    expect(paths()).toEqual([
-      'M 10 30 L 10 51 Q 10 60 19 60 H 21 Q 30 60 30 69 L 30 90',
-    ])
+    expect(paths()).toEqual([])
 
     markerKeys.forEach((key, index) => markers[index]?.setAttribute('data-rail-key', key))
-    geometry.a2 = { x: 10, top: 90, bottom: 100 }
     await act(async () => {
       store.set({ expandedGroups: new Set() })
     })
