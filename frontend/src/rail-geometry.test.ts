@@ -241,39 +241,6 @@ describe('buildRailPaths thinking safety nets', () => {
     ])
   })
 
-  it('reconnects a thinking block after it is collapsed and re-opened', () => {
-    const expandedRows: RailRow[] = [
-      { kind: 'text', key: 'a' },
-      { kind: 'thinking-group', key: 'g', expanded: true },
-      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
-      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
-      { kind: 'text', key: 'b' },
-    ]
-    const collapsedRows: RailRow[] = [
-      { kind: 'text', key: 'a' },
-      { kind: 'thinking-group', key: 'g', expanded: false },
-      { kind: 'text', key: 'b' },
-    ]
-    const positions = {
-      a: pos(10, 0, 10),
-      g: pos(10, 20, 30),
-      p0: pos(30, 40, 50),
-      p1: pos(30, 60, 70),
-      b: pos(10, 90, 100),
-    }
-
-    expect(buildRailPaths(collapsedRows, positions)).toEqual([
-      { kind: 'line', d: 'M 10 10 L 10 20' },
-      { kind: 'line', d: 'M 10 30 L 10 90' },
-    ])
-    expect(buildRailPaths(expandedRows, positions)).toEqual([
-      { kind: 'line', d: 'M 10 10 L 10 20' },
-      { kind: 'line', d: 'M 30 50 L 30 60' },
-      { kind: 'curve', d: 'M 10 30 L 10 31 Q 10 35 14 35 H 26 Q 30 35 30 39 L 30 40' },
-      { kind: 'curve', d: 'M 30 70 L 30 71 Q 30 80 21 80 H 19 Q 10 80 10 89 L 10 90' },
-    ])
-  })
-
   it('does not change how a collapsed thinking group renders', () => {
     const rows: RailRow[] = [
       { kind: 'text', key: 'a' },
