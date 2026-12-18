@@ -143,6 +143,9 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
 }
 
 function connectThinkingChild(walk: Walk, row: Extract<ChildRow, { kind: 'thinking-para' }>, pos: RailMeasure): void {
+  // A measured header that did not open this branch belongs to a collapsed (or
+  // otherwise closed) group. Only recover a missing-header measurement here.
+  if (walk.get(row.parentKey)) return
   // The header may have been unmeasured, so recover from the last main anchor.
   const anchor = walk.lastMainKey ? walk.get(walk.lastMainKey) : null
   if (anchor) walk.curves.push(elbowPath(anchor, pos))

@@ -321,6 +321,26 @@ describe('buildRailPaths thinking safety nets', () => {
     ])
   })
 
+  it('leaves thinking paragraphs off the rail when their group is collapsed', () => {
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: false },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      p0: pos(30, 40, 50),
+      b: pos(10, 60, 70),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 10 30 L 10 60' },
+    ])
+  })
+
   it('does not change how a collapsed thinking group renders', () => {
     const rows: RailRow[] = [
       { kind: 'text', key: 'a' },
