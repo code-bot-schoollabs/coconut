@@ -93,18 +93,45 @@ export function buildRailPaths(rows: RailRow[], positions: Record<string, RailMe
   return [...walk.lines, ...walk.curves]
 }
 
+/** The last drawn position in a branch, falling back to a thinking header. */
+function branchStart(walk: Walk, branch: Branch): RailMeasure | null {
+  if (!branch.lastChildKey) return walk.get(branch.headerKey)
+  return walk.get(branch.lastChildKey)
+    ?? (branch.isThinking ? walk.get(branch.headerKey) : null)
+}
+
+/** The branch a main row opens for its own children: an expanded tool or
+ *  thinking group. Anything else leaves no branch open. */
+function openOwnBranch(row: MainRow): Branch | null {
+  // Thinking is a group like tool calls: it stays expanded while it is the newest
+  // thinking entry (auto-collapse) or pinned open explicitly.
+  return (row.kind === 'group' || row.kind === 'thinking-group') && row.expanded
+    ? { headerKey: row.key, lastChildKey: null, isThinking: row.kind === 'thinking-group' }
+    : null
+}
+
 /** Connect a main-line row, first closing an open group branch if one is open. */
 function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
-  if (walk.openBranch?.lastChildKey) {
-    // The group's children hang in the child lane, so the spine does not resume
-    // from the header — it elbows back from the last child that was drawn.
-    // A thinking branch whose last child went unmeasured falls back to its
-    // header, so the spine never jumps across the section without bending in.
-    const childPos = walk.get(walk.openBranch.lastChildKey)
-      ?? (walk.openBranch.isThinking ? walk.get(walk.openBranch.headerKey) : null)
-    if (childPos) walk.curves.push(elbowPath(childPos, pos))
+  const branch = walk.openBranch
+  // A thinking header still owns the section when all of its paragraph rows
+  // were unmeasured, so that branch has to be closed here too.
+  if (branch && (branch.lastChildKey || branch.isThinking)) {
+    // With a measured child the spine elbows back from the last drawn child (a
+    // thinking branch falls back to its header). With no measured child at all
+    // there is no child-lane anchor to elbow from, and a straight main-lane
+    // line from the header — or from the previous main row — would run straight
+    // through the thinking section. Break the spine here instead; it resumes at
+    // this row, and once the paragraph markers are measured the walk reconnects
+    // header -> paragraphs -> this row with the usual elbows.
+    if (branch.lastChildKey) {
+      const from = branchStart(walk, branch)
+      if (from) walk.curves.push(elbowPath(from, pos))
+    }
     walk.openBranch = null
     walk.lastMainKey = row.key
+    // Closing the old branch must not swallow this row's own expansion: an
+    // expanded group here still opens its branch for its children.
+    walk.openBranch = openOwnBranch(row)
     return
   }
   if (walk.lastMainKey) {
@@ -112,39 +139,34 @@ function connectMain(walk: Walk, row: MainRow, pos: RailMeasure): void {
     if (prevPos) walk.lines.push(verticalPath(prevPos, pos))
   }
   walk.lastMainKey = row.key
-  // Thinking is a group like tool calls: it stays expanded while it is the newest
-  // thinking entry (auto-collapse) or pinned open explicitly.
-  walk.openBranch =
-    (row.kind === 'group' || row.kind === 'thinking-group') && row.expanded
-      ? { headerKey: row.key, lastChildKey: null, isThinking: row.kind === 'thinking-group' }
-      : null
+  walk.openBranch = openOwnBranch(row)
+}
+
+function connectThinkingChild(walk: Walk, row: Extract<ChildRow, { kind: 'thinking-para' }>, pos: RailMeasure): void {
+  // The header may have been unmeasured, so recover from the last main anchor.
+  const anchor = walk.lastMainKey ? walk.get(walk.lastMainKey) : null
+  if (anchor) walk.curves.push(elbowPath(anchor, pos))
+  walk.openBranch = { headerKey: row.parentKey, lastChildKey: row.key, isThinking: true }
+}
+
+function pushChildPath(walk: Walk, branch: Branch, from: RailMeasure, pos: RailMeasure): void {
+  if (branch.lastChildKey) walk.lines.push(verticalPath(from, pos))
+  else walk.curves.push(elbowPath(from, pos))
 }
 
 /** Connect a group child: elbow out from the header, then straight down the children. */
 function connectChild(walk: Walk, row: ChildRow, pos: RailMeasure): void {
   const branch = walk.openBranch
-  // A thinking paragraph whose group never branched out on this pass (the
-  // header was unmeasured or skipped while the trace was open) still belongs
-  // on the rail: branch out from the nearest main-line anchor above it and
-  // keep the chain from there, rather than dropping the paragraph entirely.
-  if (row.kind === 'thinking-para' && (!branch || row.parentKey !== branch.headerKey)) {
-    const anchor = walk.lastMainKey ? walk.get(walk.lastMainKey) : null
-    if (anchor) walk.curves.push(elbowPath(anchor, pos))
-    walk.openBranch = { headerKey: row.parentKey, lastChildKey: row.key, isThinking: true }
+  // A thinking paragraph whose group never branched out on this pass still
+  // belongs on the rail; tool-group children keep the old foreign-branch rule.
+  if (row.kind === 'thinking-para' && branch?.headerKey !== row.parentKey) {
+    connectThinkingChild(walk, row, pos)
     return
   }
-  // A child of a collapsed group (or of one the walk already left) gets no rail.
-  if (!branch || row.parentKey !== branch.headerKey) return
-  // A thinking branch whose last child went unmeasured links from its header
-  // instead of stranding this paragraph mid-chain.
-  const from = branch.lastChildKey
-    ? walk.get(branch.lastChildKey) ?? (branch.isThinking ? walk.get(branch.headerKey) : null)
-    : walk.get(branch.headerKey)
-  if (from) {
-    if (branch.lastChildKey) walk.lines.push(verticalPath(from, pos))
-    else walk.curves.push(elbowPath(from, pos))
-  }
-  // The lane advances either way: if the bullet above never measured, the next
-  // child must continue from this one rather than retry it forever.
+  if (!branch || branch.headerKey !== row.parentKey) return
+  const from = branchStart(walk, branch)
+  if (from) pushChildPath(walk, branch, from, pos)
+  // Advance even when the bullet above was unmeasured, so the next child does
+  // not keep retrying the same missing anchor.
   walk.openBranch = { ...branch, lastChildKey: row.key }
 }
