@@ -172,6 +172,21 @@ func TestEventsAndCRLF(t *testing.T) {
 	}
 }
 
+func TestWaitForExitPipeClient(t *testing.T) {
+	f := newFakeSidecar()
+	defer f.client.Close()
+
+	if f.client.WaitForExit(10 * time.Millisecond) {
+		t.Fatal("pipe client exited before its output closed")
+	}
+	if err := f.fromPi.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !f.client.WaitForExit(time.Second) {
+		t.Fatal("pipe client did not exit after its output closed")
+	}
+}
+
 func TestSendFireAndForget(t *testing.T) {
 	f := newFakeSidecar()
 	defer f.client.Close()

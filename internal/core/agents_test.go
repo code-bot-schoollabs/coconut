@@ -202,12 +202,13 @@ func TestAgentRenameDefersAndApplies(t *testing.T) {
 	}
 	fakepi := buildFakepi(t)
 	workspace := t.TempDir()
+	configDir := t.TempDir()
 
 	t.Setenv("COCONUT_PI_BINARY", fakepi)
 	t.Setenv("COCONUT_PI_SCENARIO", "")
 
 	collector := &envelopeCollector{}
-	engine, err := NewEngine(EngineConfig{ConfigDir: t.TempDir(), Emit: collector.emit})
+	engine, err := NewEngine(EngineConfig{ConfigDir: configDir, Emit: collector.emit})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,30 +229,64 @@ func TestAgentRenameDefersAndApplies(t *testing.T) {
 	if !resp.OK {
 		t.Fatalf("agent.rename failed: %+v", resp.Error)
 	}
-	ws := engine.state.app.ws(workspace)
+	// Assert the staged rename from the persisted state file (a plain file
+	// read) and via the actor-routed snapshot, so this test never reads
+	// actor-owned memory from the test goroutine.
+	st := loadState(configDir)
+	ws := st.Workspaces[workspace]
+	if ws == nil {
+		t.Fatal("workspace state not persisted")
+	}
 	agent := ws.Agents["primary"]
 	if agent == nil || agent.Name != "Backend Bot" || agent.PendingSlug != "backend-bot" {
 		t.Fatalf("rename not staged: %+v", ws.Agents)
 	}
-	if engine.state.agentName != "Backend Bot" {
-		t.Fatalf("runtime name not updated: %q", engine.state.agentName)
+	var snap protocol.Snapshot
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.State.AgentName != "Backend Bot" {
+		t.Fatalf("runtime name not updated: %q", snap.State.AgentName)
 	}
 
-	// Simulate next launch: stop, then start again → deferred move applies.
-	engine.stopSidecarLocked()
-	engine.startSidecarLocked("primary", "", false, func(err error) {})
-	deadline := time.Now().Add(10 * time.Second)
-	for engine.state.agentSlug == "primary" && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	// Simulate next launch through the actor command envelope: agent.open
+	// stops the sidecar and starts it again, so the deferred move applies.
+	// (Calling stopSidecarLocked/startSidecarLocked directly from this
+	// goroutine would race the actor's exit watcher.)
+	resp = sendCommand(t, engine, protocol.CmdAgentOpen, map[string]any{"slug": "primary"})
+	if !resp.OK {
+		t.Fatalf("agent.open failed: %+v", resp.Error)
 	}
-	if engine.state.agentSlug != "backend-bot" {
-		t.Fatalf("agent not re-keyed: %q", engine.state.agentSlug)
+	var opened struct {
+		AgentSlug string `json:"agentSlug"`
+		AgentName string `json:"agentName"`
 	}
+	unmarshalPayload(t, resp, &opened)
+	if opened.AgentSlug != "backend-bot" {
+		t.Fatalf("agent not re-keyed: %q", opened.AgentSlug)
+	}
+	if err := json.Unmarshal(engine.RequestSnapshot(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.State.AgentSlug != "backend-bot" {
+		t.Fatalf("snapshot agent slug not re-keyed: %q", snap.State.AgentSlug)
+	}
+
+	st = loadState(configDir)
+	ws = st.Workspaces[workspace]
 	if ws.Agents["backend-bot"] == nil || ws.Agents["primary"] != nil {
 		t.Fatalf("map not re-keyed: %+v", ws.Agents)
 	}
 	if ws.LastAgent != "backend-bot" {
 		t.Fatalf("lastAgent not updated: %q", ws.LastAgent)
+	}
+
+	// The intentional stop must not trigger an automatic restart: let any
+	// queued exit notification from the old sidecar be delivered, then check
+	// that no agent.sidecar.lost event was emitted.
+	time.Sleep(300 * time.Millisecond)
+	if _, _, ok := collector.find(t, isEvent(protocol.EvSidecarLost)); ok {
+		t.Fatal("agent.sidecar.lost emitted for an intentional stop")
 	}
 }
 
