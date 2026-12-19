@@ -5,17 +5,20 @@
 # Enforces formatting/linting/coverage on every commit:
 #   - Go:      gofmt -w on staged .go files (auto-formats them in place).
 #   - Frontend: eslint --fix over frontend/src when staged .ts/.tsx files exist.
-#   - Frontend: coverage ratchet — runs the full suite with coverage (via
-#     frontend/scripts/coverage-ratchet.mjs) when a frontend/src .ts/.tsx file
-#     is staged, and blocks the commit if line/branch/function coverage drops
-#     below the floor in coverage-baseline.json (repo root). With no baseline
-#     yet, the first run records the current coverage as the floor and proceeds.
+#   - Frontend: coverage ratchet — runs the full suite with coverage via
+#     frontend/scripts/coverage-ratchet.mjs when a frontend/src .ts/.tsx file
+#     is staged. The gate blocks the commit on a test failure or when
+#     line/branch/function coverage drops below the floor stored in
+#     coverage-baseline.json (repo root). With no baseline yet, the script
+#     records the current coverage as the floor and the hook stages that new
+#     baseline file so the floor is committed alongside the change.
 #
 # Each tool only runs when the relevant files are staged. Auto-fixes are
 # re-staged automatically and the commit proceeds. The commit is BLOCKED
 # (non-zero exit) only when a fixable-by-hand violation remains (a gofmt syntax
-# error, an eslint error that --fix could not resolve, or a coverage drop below
-# the baseline) — the hook never silently passes on an unfixable violation.
+# error, an eslint error that --fix could not resolve, a frontend test failure,
+# or a coverage drop below the baseline) — the hook never silently passes on an
+# unfixable violation.
 #
 # Install with:  task configure:hooks   (sets `git config core.hooksPath .githooks`)
 set -euo pipefail
@@ -90,25 +93,18 @@ if [ "$has_frontend" -eq 1 ] && [ -d "$frontend_dir" ]; then
   fi
 
   # --- Frontend: coverage ratchet ------------------------------------------
-  # Runs the FULL frontend test suite with coverage whenever a frontend/src
-  # file is staged (independent of whether eslint ran). Blocks the commit if
-  # line / branch / function coverage drops below the floor stored in
-  # coverage-baseline.json (repo root). With no baseline yet, it records the
-  # current coverage as the floor and lets the commit proceed.
+  # Invokes frontend/scripts/coverage-ratchet.mjs, which runs the FULL frontend
+  # test suite with coverage whenever a frontend/src file is staged
+  # (independent of whether eslint ran). The script blocks the commit on a
+  # test failure or when line / branch / function coverage drops below the
+  # floor stored in coverage-baseline.json (repo root); with no baseline yet,
+  # it records the current coverage as the floor and lets the commit proceed.
   if [ -f "$frontend_dir/scripts/coverage-ratchet.mjs" ]; then
-    coverage_cmd=()
-    if [ -f "$frontend_dir/node_modules/vitest/vitest.mjs" ]; then
-      coverage_cmd=(node "$frontend_dir/node_modules/vitest/vitest.mjs")
-    elif command -v npx >/dev/null 2>&1 && npx --no-install vitest --help >/dev/null 2>&1; then
-      coverage_cmd=(npx --no-install vitest)
-    else
-      echo "pre-commit: vitest is not installed in frontend/; install the frontend dependencies there." >&2
-      echo "         Skipping frontend coverage check for this commit." >&2
-    fi
-
-    if [ "${#coverage_cmd[@]}" -gt 0 ] && ! "${coverage_cmd[@]}" --coverage.enabled --coverage.provider=v8; then
-      echo "pre-commit: frontend coverage dropped below the stored baseline. Commit blocked." >&2
-      echo "         Add tests to raise coverage to at least the baseline; the floor is fixed." >&2
+    if ! command -v node >/dev/null 2>&1; then
+      echo "pre-commit: node is not on PATH; skipping the frontend coverage gate." >&2
+    elif ! node "$frontend_dir/scripts/coverage-ratchet.mjs"; then
+      echo "pre-commit: frontend coverage ratchet failed (test failure or coverage below the stored baseline). Commit blocked." >&2
+      echo "         See coverage-ratchet output above; add tests or fix the failures, then retry." >&2
       exit 1
     fi
 
