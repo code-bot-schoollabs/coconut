@@ -1,6 +1,6 @@
 module github.com/jschool/coconut
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/sergi/go-diff v1.4.5
