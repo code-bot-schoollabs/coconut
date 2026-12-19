@@ -1,0 +1,8 @@
+{
+  "description": "Frontend coverage floor (ratchet baseline). Established once and frozen; never auto-raised. Enforced locally by .githooks/pre-commit.",
+  "scope": "frontend source files only (test files and barrel/index re-export files excluded)",
+  "recordedAt": "2026-12-18T10:27:40.204Z",
+  "lines": 27.81,
+  "branches": 84.04,
+  "functions": 59.56
+}

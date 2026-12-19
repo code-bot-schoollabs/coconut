@@ -124,7 +124,7 @@ function main() {
 
   const current = {}
   for (const m of METRICS) {
-    const pct = total[m]?.coveredPct
+    const pct = total[m]?.pct
     if (typeof pct !== 'number') {
       console.error(`coverage-ratchet: coverage summary is missing the "${m}" metric; cannot evaluate.`)
       return 1

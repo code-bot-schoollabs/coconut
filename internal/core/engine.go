@@ -97,7 +97,14 @@ type snapshotInput struct {
 }
 
 type piEventInput struct{ ev piadapter.Event }
-type piGoneInput struct{ err error }
+
+// piGoneInput carries the sidecar client that exited, so the actor can
+// ignore exits from sidecars that were already intentionally stopped or
+// replaced (see onSidecarGone).
+type piGoneInput struct {
+	client *piadapter.Client
+	err    error
+}
 
 type piRespInput struct {
 	id   int64
@@ -247,7 +254,7 @@ func (e *Engine) handle(in input) {
 	case piEventInput:
 		e.normalizePiEvent(v.ev)
 	case piGoneInput:
-		e.onSidecarGone(v.err)
+		e.onSidecarGone(v.client, v.err)
 	case piRespInput:
 		if entry, ok := e.conts[v.id]; ok {
 			delete(e.conts, v.id)
