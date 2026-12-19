@@ -219,6 +219,128 @@ describe('buildRailPaths thinking safety nets', () => {
     ])
   })
 
+  it('breaks the spine across a thinking section whose paragraphs are all unmeasured', () => {
+    // Header measured, every paragraph row unmeasured, and the next main row in
+    // the same main lane as the header — the only geometry the app renders.
+    // A straight line from the label to that row would run down the main lane
+    // through the thinking items, so the spine breaks here instead.
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      // p0 and p1 are unmeasured and therefore skipped
+      b: pos(10, 60, 70),
+    })
+
+    expect(paths).toEqual([{ kind: 'line', d: 'M 10 10 L 10 20' }])
+  })
+
+  it('resumes the spine at the next main row after an unmeasured thinking section', () => {
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+      { kind: 'tool', key: 'c' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      // p0 is unmeasured and therefore skipped
+      b: pos(10, 60, 70),
+      c: pos(10, 90, 100),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 10 70 L 10 90' },
+    ])
+  })
+
+  it('opens an expanded tool group right after an unmeasured thinking branch', () => {
+    // Closing the thinking branch must not swallow the next row's own
+    // expansion: the tool group's children still get their connectors and no
+    // straight main-lane line runs from the thinking label through them.
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: true },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'thinking-para', key: 'p1', parentKey: 'g' },
+      { kind: 'group', key: 't', expanded: true },
+      { kind: 'group-tool', key: 'tc0', parentKey: 't' },
+      { kind: 'group-tool', key: 'tc1', parentKey: 't' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      // p0 and p1 are unmeasured and therefore skipped
+      t: pos(10, 70, 80),
+      tc0: pos(30, 90, 100),
+      tc1: pos(30, 110, 120),
+      b: pos(10, 140, 150),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 30 100 L 30 110' },
+      { kind: 'curve', d: 'M 10 80 L 10 81 Q 10 85 14 85 H 26 Q 30 85 30 89 L 30 90' },
+      { kind: 'curve', d: 'M 30 120 L 30 121 Q 30 130 21 130 H 19 Q 10 130 10 139 L 10 140' },
+    ])
+  })
+
+  it('opens a following expanded group when closing a measured tool branch', () => {
+    // Closing g1's branch must still open g2's own branch, otherwise g2's child
+    // gets no connector and the next main row draws a straight line through it.
+    const rows: RailRow[] = [
+      { kind: 'group', key: 'g1', expanded: true },
+      { kind: 'group-tool', key: 'c1', parentKey: 'g1' },
+      { kind: 'group', key: 'g2', expanded: true },
+      { kind: 'group-tool', key: 'd1', parentKey: 'g2' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      g1: pos(10, 0, 10),
+      c1: pos(30, 20, 30),
+      g2: pos(10, 50, 60),
+      d1: pos(30, 70, 80),
+      b: pos(10, 100, 110),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'curve', d: 'M 10 10 L 10 11 Q 10 15 14 15 H 26 Q 30 15 30 19 L 30 20' },
+      { kind: 'curve', d: 'M 30 30 L 30 31 Q 30 40 21 40 H 19 Q 10 40 10 49 L 10 50' },
+      { kind: 'curve', d: 'M 10 60 L 10 61 Q 10 65 14 65 H 26 Q 30 65 30 69 L 30 70' },
+      { kind: 'curve', d: 'M 30 80 L 30 81 Q 30 90 21 90 H 19 Q 10 90 10 99 L 10 100' },
+    ])
+  })
+
+  it('leaves thinking paragraphs off the rail when their group is collapsed', () => {
+    const rows: RailRow[] = [
+      { kind: 'text', key: 'a' },
+      { kind: 'thinking-group', key: 'g', expanded: false },
+      { kind: 'thinking-para', key: 'p0', parentKey: 'g' },
+      { kind: 'text', key: 'b' },
+    ]
+    const paths = buildRailPaths(rows, {
+      a: pos(10, 0, 10),
+      g: pos(10, 20, 30),
+      p0: pos(30, 40, 50),
+      b: pos(10, 60, 70),
+    })
+
+    expect(paths).toEqual([
+      { kind: 'line', d: 'M 10 10 L 10 20' },
+      { kind: 'line', d: 'M 10 30 L 10 60' },
+    ])
+  })
+
   it('does not change how a collapsed thinking group renders', () => {
     const rows: RailRow[] = [
       { kind: 'text', key: 'a' },

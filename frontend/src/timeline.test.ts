@@ -111,4 +111,26 @@ describe('buildTimeline', () => {
     expect(timeline.map((entry) => entry.key)).toEqual(['m1', 'c1', 'c2', 'm4'])
     expect(timeline.map((entry) => entry.kind)).toEqual(['user', 'tool', 'tool', 'text'])
   })
+
+  it('keeps the final restored assistant text after tool calls on every restore', () => {
+    const messages = [
+      user('h1', 1, 'first request'),
+      assistantText('h2', 2, 'I will inspect the branch'),
+      user('h3', 5, 'next request'),
+      assistantText('h4', 8, 'final answer'),
+    ]
+    const calls = [
+      toolCall('c1', 3, 'run', 'Checkout branch'),
+      toolCall('c2', 4, 'run', 'Restart app'),
+      toolCall('c3', 6, 'read', 'Check processes'),
+      toolCall('c4', 7, 'run', 'Kill old app'),
+    ]
+
+    // Restoring the same snapshot must not drop or reorder the last text row.
+    for (let restore = 0; restore < 2; restore++) {
+      const timeline = buildTimeline(messages, calls)
+      expect(timeline.map((entry) => entry.key)).toEqual(['h1', 'h2', 'c1', 'c2', 'h3', 'c3', 'c4', 'h4'])
+      expect(timeline.at(-1)).toMatchObject({ kind: 'text', message: { text: 'final answer' } })
+    }
+  })
 })
